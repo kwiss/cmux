@@ -3,6 +3,7 @@ import Combine
 import WebKit
 import AppKit
 import Bonsplit
+import UniformTypeIdentifiers
 
 enum BrowserSearchEngine: String, CaseIterable, Identifiable {
     case google
@@ -398,7 +399,9 @@ private let browserEmbeddedNavigationSchemes: Set<String> = [
     "about",
     "applewebdata",
     "blob",
+    EditorBundleSchemeHandler.scheme,
     "data",
+    "file",
     "http",
     "https",
     "javascript",
@@ -1253,7 +1256,42 @@ final class BrowserPanel: Panel, ObservableObject {
     }
 
     let id: UUID
-    let panelType: PanelType = .browser
+
+    // MARK: - Editor Mode
+
+    /// True when this panel hosts the CodeMirror editor (isEditorMode) instead of a web browser.
+    private(set) var isEditorMode: Bool = false
+
+    /// The file path currently open in the editor when isEditorMode is active.
+    @Published private(set) var editorFilePath: String?
+
+    /// True when the editor has unsaved changes while isEditorMode is active.
+    @Published private(set) var editorIsDirty: Bool = false
+
+    /// Called when the user saves a file in isEditorMode. (path, content)
+    var onEditorSave: ((String, String) -> Void)?
+
+    /// Called when the user clicks the editor's close/back button in isEditorMode.
+    var onEditorClose: (() -> Void)?
+
+    /// True once the editor HTML page has finished loading.
+    private var isEditorPageLoaded = false
+
+    /// Pending theme to apply once the editor page loads.
+    private var pendingEditorTheme: [String: String]?
+
+    /// Pending file open to send once the editor page loads.
+    private var pendingEditorOpenFile: (path: String, content: String)?
+
+    /// Strong reference to the script message handler helper.
+    private var editorScriptHandler: EditorScriptMessageHandler?
+
+    /// Strong reference to the URL scheme handler for editor bundle resources.
+    private var editorSchemeHandler: EditorBundleSchemeHandler?
+
+    var panelType: PanelType {
+        isEditorMode ? .editor : .browser
+    }
 
     /// The workspace ID this panel belongs to
     private(set) var workspaceId: UUID
@@ -1350,6 +1388,13 @@ final class BrowserPanel: Panel, ObservableObject {
     private var browserThemeMode: BrowserThemeMode
 
     var displayTitle: String {
+        if isEditorMode {
+            if let path = editorFilePath {
+                let filename = (path as NSString).lastPathComponent
+                return editorIsDirty ? "\(filename) ●" : filename
+            }
+            return "Editor"
+        }
         if !pageTitle.isEmpty {
             return pageTitle
         }
@@ -1360,43 +1405,78 @@ final class BrowserPanel: Panel, ObservableObject {
     }
 
     var displayIcon: String? {
-        "globe"
+        isEditorMode ? "doc.text" : "globe"
     }
 
     var isDirty: Bool {
-        false
+        isEditorMode ? editorIsDirty : false
     }
 
-    init(workspaceId: UUID, initialURL: URL? = nil, bypassInsecureHTTPHostOnce: String? = nil) {
+    init(workspaceId: UUID, initialURL: URL? = nil, bypassInsecureHTTPHostOnce: String? = nil, editorPath: String? = nil) {
         self.id = UUID()
         self.workspaceId = workspaceId
         self.insecureHTTPBypassHostOnce = BrowserInsecureHTTPSettings.normalizeHost(bypassInsecureHTTPHostOnce ?? "")
         self.browserThemeMode = BrowserThemeSettings.mode()
+        self.isEditorMode = (editorPath != nil)
+        self.editorFilePath = editorPath
 
         // Configure web view
         let config = WKWebViewConfiguration()
         config.processPool = BrowserPanel.sharedProcessPool
-        // Ensure browser cookies/storage persist across navigations and launches.
-        // This reduces repeated consent/bot-challenge flows on sites like Google.
-        config.websiteDataStore = .default()
+        if isEditorMode {
+            config.websiteDataStore = .nonPersistent()
+        } else {
+            config.websiteDataStore = .default()
+        }
 
         // Enable developer extras (DevTools)
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
 
         // Enable JavaScript
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        // Keep browser console/error/dialog telemetry active from document start on every navigation.
-        config.userContentController.addUserScript(
-            WKUserScript(
-                source: Self.telemetryHookBootstrapScriptSource,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: false
+        if !isEditorMode {
+            // Keep browser console/error/dialog telemetry active from document start on every navigation.
+            config.userContentController.addUserScript(
+                WKUserScript(
+                    source: Self.telemetryHookBootstrapScriptSource,
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: false
+                )
             )
-        )
+        }
+        // Handler must be registered before CmuxWebView copies the config.
+        // Store locally; assign panel reference after all stored properties are initialized.
+        let editorHandlerLocal: EditorScriptMessageHandler?
+        let editorSchemeHandlerLocal: EditorBundleSchemeHandler?
+        if isEditorMode {
+            let handler = EditorScriptMessageHandler()
+            config.userContentController.add(handler, name: "codeEditor")
+            editorHandlerLocal = handler
+
+            // Inject a user script that notifies Swift when the page (and all ES modules)
+            // are fully loaded. We cannot use the didFinish navigation callback because
+            // evaluateJavaScript called from didFinish triggers the WebKit layer tree crash.
+            // The 'load' event fires after all resources including deferred modules.
+            config.userContentController.addUserScript(WKUserScript(
+                source: "window.addEventListener('load', function() { window.webkit.messageHandlers.codeEditor.postMessage({action:'editorReady'}); });",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+
+            // Register custom URL scheme handler to serve editor bundle resources.
+            // This avoids WebKit's broken file:// layer tree synchronization path
+            // that causes EXC_BREAKPOINT in RemoteLayerTreePropertyApplier.
+            let schemeHandler = EditorBundleSchemeHandler()
+            config.setURLSchemeHandler(schemeHandler, forURLScheme: EditorBundleSchemeHandler.scheme)
+            editorSchemeHandlerLocal = schemeHandler
+        } else {
+            editorHandlerLocal = nil
+            editorSchemeHandlerLocal = nil
+        }
 
         // Set up web view
         let webView = CmuxWebView(frame: .zero, configuration: config)
-        webView.allowsBackForwardNavigationGestures = true
+        webView.allowsBackForwardNavigationGestures = !isEditorMode
 
         // Required for Web Inspector support on recent WebKit SDKs.
         if #available(macOS 13.3, *) {
@@ -1411,18 +1491,30 @@ final class BrowserPanel: Panel, ObservableObject {
         webView.customUserAgent = BrowserUserAgentSettings.safariUserAgent
 
         self.webView = webView
+        self.editorScriptHandler = editorHandlerLocal
+        self.editorSchemeHandler = editorSchemeHandlerLocal
         self.insecureHTTPAlertFactory = { NSAlert() }
         self.insecureHTTPAlertWindowProvider = { [weak webView] in
             webView?.window ?? NSApp.keyWindow ?? NSApp.mainWindow
         }
+        // Now that all stored properties are initialized, wire the back-reference.
+        editorHandlerLocal?.panel = self
 
         // Set up navigation delegate
         let navDelegate = BrowserNavigationDelegate()
-        navDelegate.didFinish = { webView in
-            BrowserHistoryStore.shared.recordVisit(url: webView.url, title: webView.title)
+        navDelegate.didFinish = { [weak self] webView in
             Task { @MainActor [weak self] in
-                self?.refreshFavicon(from: webView)
-                self?.applyBrowserThemeModeIfNeeded()
+                guard let self else { return }
+                if self.isEditorMode {
+                    // Editor readiness is handled by the 'editorReady' message from
+                    // the injected WKUserScript (window 'load' event). We avoid doing
+                    // any webView interaction here because evaluateJavaScript called
+                    // from didFinish triggers the WebKit RemoteLayerTree crash.
+                } else {
+                    BrowserHistoryStore.shared.recordVisit(url: webView.url, title: webView.title)
+                    self.refreshFavicon(from: webView)
+                    self.applyBrowserThemeModeIfNeeded()
+                }
             }
         }
         navDelegate.didFailNavigation = { [weak self] _, failedURL in
@@ -1481,12 +1573,15 @@ final class BrowserPanel: Panel, ObservableObject {
         webView.uiDelegate = browserUIDelegate
         self.uiDelegate = browserUIDelegate
 
-        // Observe web view properties
-        setupObservers()
-        applyBrowserThemeModeIfNeeded()
+        if !isEditorMode {
+            setupObservers()
+            applyBrowserThemeModeIfNeeded()
+        }
 
-        // Navigate to initial URL if provided
-        if let url = initialURL {
+        if isEditorMode {
+            shouldRenderWebView = true
+            loadEditorBundle()
+        } else if let url = initialURL {
             shouldRenderWebView = true
             navigate(to: url)
         }
@@ -1627,9 +1722,148 @@ final class BrowserPanel: Panel, ObservableObject {
             .store(in: &cancellables)
     }
 
+    // MARK: - Editor Mode Methods
+
+    /// Open a file in the editor. Reads the file on a background queue, then sends to JS.
+    func openEditorFile(path: String) {
+        guard isEditorMode else { return }
+        editorFilePath = path
+        editorIsDirty = false
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
+                #if DEBUG
+                DispatchQueue.main.async {
+                    dlog("codeEditor.openFile.readError path=\(path)")
+                }
+                #endif
+                return
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sendEditorOpenFile(path: path, content: content)
+            }
+        }
+    }
+
+    func setEditorTheme(colors: [String: String]) {
+        guard isEditorMode else { return }
+        guard isEditorPageLoaded else {
+            pendingEditorTheme = colors
+            return
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: colors),
+              let json = String(data: data, encoding: .utf8) else { return }
+        let js = "window.codeEditor.handleMessage({action:'setTheme',colors:\(json)})"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func handleEditorScriptMessage(_ message: WKScriptMessage) {
+        guard isEditorMode else { return }
+        guard let body = message.body as? [String: Any],
+              let action = body["action"] as? String else { return }
+
+        // Handle editorReady (from injected WKUserScript on window 'load' event).
+        // This fires after all ES modules have loaded and the editor is initialized.
+        // We open the initial file here rather than in didFinish because
+        // evaluateJavaScript called from didFinish triggers the WebKit layer tree crash.
+        if action == "editorReady" {
+            #if DEBUG
+            dlog("codeEditor.editorReady")
+            #endif
+            isEditorPageLoaded = true
+            // Defer evaluateJavaScript calls to escape the WKScriptMessageHandler
+            // callback context. Calling evaluateJavaScript synchronously from
+            // userContentController(_:didReceive:) triggers DOM/layer mutations
+            // while WebKit is mid-processing, causing the RemoteLayerTreePropertyApplier crash.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if let theme = self.pendingEditorTheme {
+                    self.pendingEditorTheme = nil
+                    self.setEditorTheme(colors: theme)
+                }
+                if let pending = self.pendingEditorOpenFile {
+                    self.pendingEditorOpenFile = nil
+                    self.sendEditorOpenFile(path: pending.path, content: pending.content)
+                } else if self.editorFilePath != nil {
+                    self.openEditorFile(path: self.editorFilePath!)
+                }
+            }
+            return
+        }
+
+        guard let payload = body["payload"] as? [String: Any] else { return }
+
+        switch action {
+        case "save":
+            if let path = payload["path"] as? String,
+               let content = payload["content"] as? String {
+                #if DEBUG
+                dlog("codeEditor.save path=\(path)")
+                #endif
+                onEditorSave?(path, content)
+                editorIsDirty = false
+            }
+        case "back":
+            #if DEBUG
+            dlog("codeEditor.back (close tab)")
+            #endif
+            onEditorClose?()
+        case "modified":
+            if let dirty = payload["isDirty"] as? Bool {
+                editorIsDirty = dirty
+            }
+        default:
+            #if DEBUG
+            dlog("codeEditor.unknownAction action=\(action)")
+            #endif
+            break
+        }
+    }
+
+    private func sendEditorOpenFile(path: String, content: String) {
+        guard isEditorPageLoaded else {
+            pendingEditorOpenFile = (path: path, content: content)
+            return
+        }
+        // JSONSerialization.data(withJSONObject:) rejects plain String values
+        // (only accepts Array/Dictionary top-level objects by default).
+        // Use .fragmentsAllowed to serialize the content string as a JSON string literal.
+        guard let contentData = try? JSONSerialization.data(withJSONObject: content, options: .fragmentsAllowed),
+              let contentJSON = String(data: contentData, encoding: .utf8) else {
+            #if DEBUG
+            dlog("codeEditor.sendEditorOpenFile: JSON serialization failed for path=\(path)")
+            #endif
+            return
+        }
+        let escapedPath = path.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+        let js = "window.codeEditor.handleMessage({action:'openFile',path:'\(escapedPath)',content:\(contentJSON)})"
+        #if DEBUG
+        dlog("codeEditor.sendEditorOpenFile path=\(path) contentLen=\(content.count)")
+        #endif
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+
+    private func loadEditorBundle() {
+        guard let url = URL(string: "\(EditorBundleSchemeHandler.scheme)://editor/index.html") else {
+            #if DEBUG
+            dlog("codeEditor.loadBundledApp: failed to create cmux-editor URL")
+            #endif
+            return
+        }
+        navigate(to: url)
+    }
+
     // MARK: - Panel Protocol
 
     func focus() {
+        // Editor mode: bypass browser URL guards — webView always has meaningful content.
+        if isEditorMode {
+            guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor else { return }
+            window.makeFirstResponder(webView)
+            return
+        }
         if shouldSuppressWebViewFocus() {
             return
         }
@@ -1658,6 +1892,11 @@ final class BrowserPanel: Panel, ObservableObject {
     }
 
     func close() {
+        if isEditorMode {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "codeEditor")
+            editorScriptHandler = nil
+            editorSchemeHandler = nil
+        }
         // Ensure we don't keep a hidden WKWebView (or its content view) as first responder while
         // bonsplit/SwiftUI reshuffles views during close.
         unfocus()
@@ -3203,6 +3442,114 @@ private class BrowserNavigationDelegate: NSObject, WKNavigationDelegate {
         #endif
         NSLog("BrowserPanel download didBecome from navigationResponse")
         download.delegate = downloadDelegate
+    }
+}
+
+// MARK: - Editor Script Message Handler
+
+/// Script message handler for the CodeMirror editor.
+/// Separate NSObject subclass because WKScriptMessageHandler requires NSObject,
+/// but BrowserPanel does not inherit from NSObject.
+private class EditorScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var panel: BrowserPanel?
+
+    override init() {
+        super.init()
+    }
+
+    nonisolated func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        Task { @MainActor [weak self] in
+            self?.panel?.handleEditorScriptMessage(message)
+        }
+    }
+}
+
+// MARK: - Editor Bundle Scheme Handler
+
+/// Serves code-editor bundle resources (HTML, JS, CSS) through a custom URL scheme.
+/// This bypasses WebKit's broken file:// layer tree synchronization that causes
+/// EXC_BREAKPOINT crashes in RemoteLayerTreePropertyApplier::applyHierarchyUpdates.
+/// All major apps using WKWebView with local content (VS Code, MarkEdit, Capacitor)
+/// use this same WKURLSchemeHandler pattern as the standard workaround.
+private class EditorBundleSchemeHandler: NSObject, WKURLSchemeHandler {
+    static let scheme = "cmux-editor"
+
+    /// Tracks tasks that WebKit has cancelled so we don't send data to a dead task.
+    private var stoppedTasks = Set<ObjectIdentifier>()
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        let taskID = ObjectIdentifier(urlSchemeTask)
+        guard let url = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(URLError(.badURL))
+            return
+        }
+
+        // Extract relative path from the URL (e.g. cmux-editor://editor/index.html -> index.html)
+        var path = url.path
+        if path.hasPrefix("/") { path.removeFirst() }
+        if path.isEmpty { path = "index.html" }
+
+        // Security: reject path traversal attempts
+        let components = path.split(separator: "/")
+        guard !components.contains("..") else {
+            urlSchemeTask.didFailWithError(URLError(.badURL))
+            return
+        }
+
+        // Resolve file in the code-editor subdirectory of the app bundle.
+        // Handle subdirectory paths (e.g. cm/codemirror.min.js).
+        let subdirectory: String
+        let fileName: String
+        if components.count > 1 {
+            subdirectory = "code-editor/" + components.dropLast().joined(separator: "/")
+            fileName = String(components.last!)
+        } else {
+            subdirectory = "code-editor"
+            fileName = path
+        }
+
+        let name = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension
+
+        guard let fileURL = Bundle.main.url(forResource: name, withExtension: ext, subdirectory: subdirectory),
+              let data = try? Data(contentsOf: fileURL) else {
+            #if DEBUG
+            dlog("EditorBundleSchemeHandler: file not found: \(path) (subdirectory: \(subdirectory), name: \(name), ext: \(ext))")
+            #endif
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+
+        let mimeType: String
+        if let utType = UTType(filenameExtension: ext), let mime = utType.preferredMIMEType {
+            mimeType = mime
+        } else {
+            mimeType = "application/octet-stream"
+        }
+
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": mimeType,
+                "Content-Length": "\(data.count)",
+                "Access-Control-Allow-Origin": "*",
+            ]
+        )!
+
+        // Don't send data if WebKit already cancelled this task.
+        guard !stoppedTasks.contains(taskID) else { return }
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        stoppedTasks.insert(ObjectIdentifier(urlSchemeTask))
     }
 }
 

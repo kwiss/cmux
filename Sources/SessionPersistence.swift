@@ -19,10 +19,20 @@ enum SessionPersistencePolicy {
     static let maxScrollbackLinesPerTerminal: Int = 4000
     static let maxScrollbackCharactersPerTerminal: Int = 400_000
 
+    static let defaultRightSidebarWidth: Double = 260
+    static let minimumRightSidebarWidth: Double = 200
+    static let maximumRightSidebarWidth: Double = 600
+
     static func sanitizedSidebarWidth(_ candidate: Double?) -> Double {
         let fallback = defaultSidebarWidth
         guard let candidate, candidate.isFinite else { return fallback }
         return min(max(candidate, minimumSidebarWidth), maximumSidebarWidth)
+    }
+
+    static func sanitizedRightSidebarWidth(_ candidate: Double?) -> Double {
+        let fallback = defaultRightSidebarWidth
+        guard let candidate, candidate.isFinite else { return fallback }
+        return min(max(candidate, minimumRightSidebarWidth), maximumRightSidebarWidth)
     }
 
     static func truncatedScrollback(_ text: String?) -> String? {

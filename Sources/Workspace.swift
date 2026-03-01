@@ -339,6 +339,12 @@ extension Workspace {
                 backHistoryURLStrings: historySnapshot.backHistoryURLStrings,
                 forwardHistoryURLStrings: historySnapshot.forwardHistoryURLStrings
             )
+        case .fileExplorer:
+            // File explorer panels are not persisted in session snapshots
+            return nil
+        case .editor:
+            // Editor panels are not persisted in session snapshots (files can be reopened)
+            return nil
         }
 
         return SessionPanelSnapshot(
@@ -513,6 +519,12 @@ extension Workspace {
             }
             applySessionPanelMetadata(snapshot, toPanelId: browserPanel.id)
             return browserPanel.id
+        case .fileExplorer:
+            // File explorer is not restored from session snapshots — it lives in the right sidebar.
+            return nil
+        case .editor:
+            // Editor panels are not restored from session snapshots.
+            return nil
         }
     }
 
@@ -984,6 +996,7 @@ final class Workspace: Identifiable, ObservableObject {
     private enum SurfaceKind {
         static let terminal = "terminal"
         static let browser = "browser"
+        static let editor = "editor"
     }
 
     // MARK: - Initialization
@@ -1276,12 +1289,21 @@ final class Workspace: Identifiable, ObservableObject {
         panels[panelId] as? BrowserPanel
     }
 
+    func editorPanel(for panelId: UUID) -> BrowserPanel? {
+        guard let panel = panels[panelId] as? BrowserPanel, panel.isEditorMode else { return nil }
+        return panel
+    }
+
     private func surfaceKind(for panel: any Panel) -> String {
         switch panel.panelType {
         case .terminal:
             return SurfaceKind.terminal
         case .browser:
             return SurfaceKind.browser
+        case .fileExplorer:
+            return SurfaceKind.browser // File explorer uses web view; treat as browser kind
+        case .editor:
+            return SurfaceKind.editor
         }
     }
 
@@ -2100,6 +2122,92 @@ final class Workspace: Identifiable, ObservableObject {
         return browserPanel
     }
 
+    // MARK: - Editor Surface
+
+    /// Create a new editor surface in the specified pane.
+    @discardableResult
+    func newEditorSurface(
+        inPane paneId: PaneID,
+        path: String,
+        focus: Bool? = nil
+    ) -> BrowserPanel? {
+        let shouldFocusNewTab = focus ?? (bonsplitController.focusedPaneId == paneId)
+
+        let editorPanel = BrowserPanel(workspaceId: id, editorPath: path)
+        panels[editorPanel.id] = editorPanel
+        panelTitles[editorPanel.id] = editorPanel.displayTitle
+
+        guard let newTabId = bonsplitController.createTab(
+            title: editorPanel.displayTitle,
+            icon: editorPanel.displayIcon,
+            kind: SurfaceKind.editor,
+            isDirty: editorPanel.isDirty,
+            isPinned: false,
+            inPane: paneId
+        ) else {
+            panels.removeValue(forKey: editorPanel.id)
+            panelTitles.removeValue(forKey: editorPanel.id)
+            return nil
+        }
+
+        surfaceIdToPanelId[newTabId] = editorPanel.id
+
+        if shouldFocusNewTab {
+            bonsplitController.focusPane(paneId)
+            bonsplitController.selectTab(newTabId)
+            editorPanel.focus()
+            applyTabSelection(tabId: newTabId, inPane: paneId)
+        }
+
+        // Wire up save handler
+        editorPanel.onEditorSave = { path, content in
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? content.write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
+        // Wire up close handler
+        editorPanel.onEditorClose = { [weak self, weak editorPanel] in
+            guard let self, let editorPanel else { return }
+            _ = self.closePanel(editorPanel.id)
+        }
+
+        installEditorBrowserPanelSubscription(editorPanel)
+
+        return editorPanel
+    }
+
+    private func installEditorBrowserPanelSubscription(_ editorPanel: BrowserPanel) {
+        let subscription = Publishers.CombineLatest(
+            editorPanel.$editorFilePath.removeDuplicates(),
+            editorPanel.$editorIsDirty.removeDuplicates()
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self, weak editorPanel] _, _ in
+            guard let self = self,
+                  let editorPanel = editorPanel,
+                  let tabId = self.surfaceIdFromPanelId(editorPanel.id) else { return }
+            guard let existing = self.bonsplitController.tab(tabId) else { return }
+
+            let nextTitle = editorPanel.displayTitle
+            if self.panelTitles[editorPanel.id] != nextTitle {
+                self.panelTitles[editorPanel.id] = nextTitle
+            }
+            let resolvedTitle = self.resolvedPanelTitle(panelId: editorPanel.id, fallback: nextTitle)
+            let titleUpdate: String? = existing.title == resolvedTitle ? nil : resolvedTitle
+            let dirtyUpdate: Bool? = existing.isDirty == editorPanel.isDirty ? nil : editorPanel.isDirty
+
+            guard titleUpdate != nil || dirtyUpdate != nil else { return }
+            self.bonsplitController.updateTab(
+                tabId,
+                title: titleUpdate,
+                hasCustomTitle: self.panelCustomTitles[editorPanel.id] != nil,
+                isDirty: dirtyUpdate
+            )
+        }
+        panelSubscriptions[editorPanel.id] = subscription
+    }
+
     /// Close a panel.
     /// Returns true when a bonsplit tab close request was issued.
     func closePanel(_ panelId: UUID, force: Bool = false) -> Bool {
@@ -2899,6 +3007,13 @@ final class Workspace: Identifiable, ObservableObject {
     func newTerminalSurfaceInFocusedPane(focus: Bool? = nil) -> TerminalPanel? {
         guard let focusedPaneId = bonsplitController.focusedPaneId else { return nil }
         return newTerminalSurface(inPane: focusedPaneId, focus: focus)
+    }
+
+    /// Create a new editor surface in the currently focused pane
+    @discardableResult
+    func newEditorSurfaceInFocusedPane(path: String, focus: Bool? = nil) -> BrowserPanel? {
+        guard let focusedPaneId = bonsplitController.focusedPaneId else { return nil }
+        return newEditorSurface(inPane: focusedPaneId, path: path, focus: focus)
     }
 
     @discardableResult

@@ -13,6 +13,7 @@
 			B9000018A1B2C3D4E5F60719 /* WindowDragHandleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9000017A1B2C3D4E5F60719 /* WindowDragHandleView.swift */; };
 			A5001003 /* TabManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001013 /* TabManager.swift */; };
 			A5001004 /* GhosttyConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001014 /* GhosttyConfig.swift */; };
+			A5001620 /* SidebarGhosttyTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001621 /* SidebarGhosttyTheme.swift */; };
 			A5001005 /* GhosttyTerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001015 /* GhosttyTerminalView.swift */; };
 			A5001532 /* TerminalWindowPortal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001531 /* TerminalWindowPortal.swift */; };
 			A5001534 /* BrowserWindowPortal.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001533 /* BrowserWindowPortal.swift */; };
@@ -58,6 +59,12 @@
 		A5001209 /* WindowToolbarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001219 /* WindowToolbarController.swift */; };
 		A5001240 /* WindowDecorationsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001241 /* WindowDecorationsController.swift */; };
 		A5001610 /* SessionPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001611 /* SessionPersistence.swift */; };
+		A5001700 /* RightSidebarState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001710 /* RightSidebarState.swift */; };
+		A5001701 /* FileExplorerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001711 /* FileExplorerPanel.swift */; };
+		A5001702 /* FileExplorerPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001712 /* FileExplorerPanelView.swift */; };
+		A5001703 /* FileExplorerDirectoryMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001713 /* FileExplorerDirectoryMonitor.swift */; };
+		A5001704 /* file-explorer in Resources */ = {isa = PBXBuildFile; fileRef = A5001714 /* file-explorer */; };
+		A5001804 /* code-editor in Resources */ = {isa = PBXBuildFile; fileRef = A5001814 /* code-editor */; };
 		A5001100 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A5001101 /* Assets.xcassets */; };
 		A5001230 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A5001231 /* Sparkle */; };
 		B9000002A1B2C3D4E5F60719 /* cmux.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9000001A1B2C3D4E5F60719 /* cmux.swift */; };
@@ -146,6 +153,7 @@
 			B9000017A1B2C3D4E5F60719 /* WindowDragHandleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowDragHandleView.swift; sourceTree = "<group>"; };
 			A5001013 /* TabManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabManager.swift; sourceTree = "<group>"; };
 			A5001014 /* GhosttyConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyConfig.swift; sourceTree = "<group>"; };
+			A5001621 /* SidebarGhosttyTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarGhosttyTheme.swift; sourceTree = "<group>"; };
 			A5001015 /* GhosttyTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyTerminalView.swift; sourceTree = "<group>"; };
 			A5001531 /* TerminalWindowPortal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalWindowPortal.swift; sourceTree = "<group>"; };
 			A5001533 /* BrowserWindowPortal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWindowPortal.swift; sourceTree = "<group>"; };
@@ -190,6 +198,12 @@
 		A5001223 /* UpdateLogStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Update/UpdateLogStore.swift; sourceTree = "<group>"; };
 		A5001241 /* WindowDecorationsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowDecorationsController.swift; sourceTree = "<group>"; };
 		A5001611 /* SessionPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPersistence.swift; sourceTree = "<group>"; };
+		A5001710 /* RightSidebarState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RightSidebarState.swift; sourceTree = "<group>"; };
+		A5001711 /* FileExplorerPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/FileExplorerPanel.swift; sourceTree = "<group>"; };
+		A5001712 /* FileExplorerPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/FileExplorerPanelView.swift; sourceTree = "<group>"; };
+		A5001713 /* FileExplorerDirectoryMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileExplorerDirectoryMonitor.swift; sourceTree = "<group>"; };
+		A5001714 /* file-explorer */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/file-explorer"; sourceTree = SOURCE_ROOT; };
+		A5001814 /* code-editor */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/code-editor"; sourceTree = SOURCE_ROOT; };
 		818DBCD4AB69EB72573E8138 /* SidebarResizeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarResizeUITests.swift; sourceTree = "<group>"; };
 		C0B4D9B1A1B2C3D4E5F60718 /* UpdatePillUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdatePillUITests.swift; sourceTree = "<group>"; };
 		A5001101 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -261,6 +275,8 @@
 				A5001100 /* Assets.xcassets in Resources */,
 				84E00D47E4584162AE53BC8D /* xterm-ghostty in Resources */,
 				A5002000 /* THIRD_PARTY_LICENSES.md in Resources */,
+				A5001704 /* file-explorer in Resources */,
+				A5001804 /* code-editor in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -333,6 +349,7 @@
 					A5001416 /* Workspace.swift */,
 				A5001417 /* WorkspaceContentView.swift */,
 				A5001014 /* GhosttyConfig.swift */,
+				A5001621 /* SidebarGhosttyTheme.swift */,
 				A5001015 /* GhosttyTerminalView.swift */,
 				A5001531 /* TerminalWindowPortal.swift */,
 				A5001533 /* BrowserWindowPortal.swift */,
@@ -367,6 +384,12 @@
 				A5001241 /* WindowDecorationsController.swift */,
 				A5001222 /* WindowAccessor.swift */,
 				A5001611 /* SessionPersistence.swift */,
+				A5001710 /* RightSidebarState.swift */,
+				A5001711 /* FileExplorerPanel.swift */,
+				A5001712 /* FileExplorerPanelView.swift */,
+				A5001713 /* FileExplorerDirectoryMonitor.swift */,
+				A5001714 /* file-explorer */,
+				A5001814 /* code-editor */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -572,6 +595,7 @@
 						A5001406 /* Workspace.swift in Sources */,
 				A5001407 /* WorkspaceContentView.swift in Sources */,
 				A5001004 /* GhosttyConfig.swift in Sources */,
+				A5001620 /* SidebarGhosttyTheme.swift in Sources */,
 				A5001005 /* GhosttyTerminalView.swift in Sources */,
 				A5001532 /* TerminalWindowPortal.swift in Sources */,
 				A5001534 /* BrowserWindowPortal.swift in Sources */,
@@ -606,6 +630,10 @@
 				A5001240 /* WindowDecorationsController.swift in Sources */,
 				A500120C /* WindowAccessor.swift in Sources */,
 				A5001610 /* SessionPersistence.swift in Sources */,
+				A5001700 /* RightSidebarState.swift in Sources */,
+				A5001701 /* FileExplorerPanel.swift in Sources */,
+				A5001702 /* FileExplorerPanelView.swift in Sources */,
+				A5001703 /* FileExplorerDirectoryMonitor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

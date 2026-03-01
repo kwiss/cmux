@@ -1,0 +1,220 @@
+:root {
+    --bg: #1e1e1e;
+    --fg: #cccccc;
+    --fg-dim: #808080;
+    --hover-bg: rgba(255, 255, 255, 0.05);
+    --selected-bg: rgba(255, 255, 255, 0.1);
+    --border: rgba(255, 255, 255, 0.08);
+    --accent: #4fc1ff;
+    --context-bg: #252526;
+    --context-hover: #094771;
+    --context-border: #454545;
+    --scrollbar-thumb: rgba(255, 255, 255, 0.15);
+    --scrollbar-track: transparent;
+    --search-bg: rgba(255, 255, 255, 0.06);
+    --search-border: rgba(255, 255, 255, 0.12);
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--fg);
+    background: var(--bg);
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+}
+
+#search-container {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+}
+
+#search-input {
+    width: 100%;
+    padding: 4px 6px;
+    background: var(--search-bg);
+    border: 1px solid var(--search-border);
+    border-radius: 4px;
+    color: var(--fg);
+    font-size: 11px;
+    font-family: inherit;
+    outline: none;
+}
+
+#search-input:focus {
+    border-color: var(--accent);
+}
+
+#search-input::placeholder {
+    color: var(--fg-dim);
+}
+
+#tree-container {
+    overflow-y: auto;
+    overflow-x: hidden;
+    height: calc(100vh - 38px);
+    outline: none;
+}
+
+#tree-container::-webkit-scrollbar {
+    width: 6px;
+}
+
+#tree-container::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+}
+
+#tree-container::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 3px;
+}
+
+.tree-item {
+    display: flex;
+    align-items: center;
+    padding: 1px 0;
+    padding-right: 8px;
+    cursor: pointer;
+    height: 22px;
+    white-space: nowrap;
+}
+
+.tree-item:hover {
+    background: var(--hover-bg);
+}
+
+.tree-item.selected {
+    background: var(--selected-bg);
+}
+
+.tree-item .indent {
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.tree-item .chevron {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--fg-dim);
+    font-size: 10px;
+    transition: transform 0.1s ease;
+}
+
+.tree-item .chevron.expanded {
+    transform: rotate(90deg);
+}
+
+.tree-item .chevron.hidden {
+    visibility: hidden;
+}
+
+.tree-item .icon {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-right: 4px;
+}
+
+.tree-item .icon img {
+    width: 16px;
+    height: 16px;
+    display: block;
+}
+
+.tree-item .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+}
+
+.tree-item .name.dimmed {
+    opacity: 0.5;
+}
+
+.tree-item .name-highlight {
+    background: rgba(255, 200, 0, 0.25);
+    border-radius: 1px;
+}
+
+/* Context menu */
+.context-menu {
+    position: fixed;
+    min-width: 180px;
+    background: var(--context-bg);
+    border: 1px solid var(--context-border);
+    border-radius: 6px;
+    padding: 4px 0;
+    z-index: 9999;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    font-size: 12px;
+}
+
+.context-menu.hidden {
+    display: none;
+}
+
+.context-menu-item {
+    padding: 4px 12px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.context-menu-item:hover {
+    background: var(--context-hover);
+}
+
+.context-menu-separator {
+    height: 1px;
+    background: var(--context-border);
+    margin: 4px 0;
+}
+
+.context-menu-item .shortcut {
+    margin-left: auto;
+    color: var(--fg-dim);
+    font-size: 11px;
+}
+
+/* Empty state */
+.empty-state {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+    color: var(--fg-dim);
+    font-size: 12px;
+    text-align: center;
+}
+
+/* Rename input */
+.rename-input {
+    background: var(--search-bg);
+    border: 1px solid var(--accent);
+    border-radius: 2px;
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12px;
+    padding: 0 2px;
+    outline: none;
+    flex: 1;
+    min-width: 0;
+}
