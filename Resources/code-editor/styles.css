@@ -1,0 +1,136 @@
+:root {
+    --bg: #1e1e1e;
+    --fg: #cccccc;
+    --fg-dim: #808080;
+    --accent: #4fc1ff;
+    --selection-bg: rgba(255, 255, 255, 0.1);
+    --cursor-color: #ffffff;
+    --line-number: #808080;
+    --active-line: rgba(255, 255, 255, 0.04);
+    --toolbar-bg: rgba(255, 255, 255, 0.03);
+    --toolbar-border: rgba(255, 255, 255, 0.08);
+    /* Syntax token colors from Ghostty palette 0-15 */
+    --p0: #000000; --p1: #cc0000; --p2: #4e9a06; --p3: #c4a000;
+    --p4: #3465a4; --p5: #75507b; --p6: #06989a; --p7: #d3d7cf;
+    --p8: #555753; --p9: #ef2929; --p10: #8ae234; --p11: #fce94f;
+    --p12: #739fcf; --p13: #ad7fa8; --p14: #34e2e2; --p15: #eeeeec;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--fg);
+    background: var(--bg);
+    overflow: hidden;
+}
+
+#toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--toolbar-bg);
+    border-bottom: 1px solid var(--toolbar-border);
+    height: 30px;
+    flex-shrink: 0;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+#back-btn {
+    background: none;
+    border: 1px solid var(--toolbar-border);
+    border-radius: 4px;
+    color: var(--fg);
+    font-size: 14px;
+    cursor: pointer;
+    padding: 1px 6px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#back-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+#file-name {
+    font-size: 12px;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+}
+
+#modified-indicator {
+    color: var(--accent);
+    font-size: 10px;
+    flex-shrink: 0;
+}
+
+#save-btn {
+    background: none;
+    border: 1px solid var(--toolbar-border);
+    border-radius: 4px;
+    color: var(--fg);
+    font-size: 11px;
+    cursor: pointer;
+    padding: 2px 8px;
+    flex-shrink: 0;
+}
+
+#save-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.hidden {
+    display: none !important;
+}
+
+#editor-container {
+    height: calc(100vh - 30px);
+    overflow: hidden;
+}
+
+/* CodeMirror overrides for better integration */
+.cm-editor {
+    height: 100%;
+    font-size: 13px;
+}
+
+.cm-editor .cm-scroller {
+    overflow: auto;
+    font-family: "SF Mono", "Menlo", "Monaco", "Courier New", monospace;
+}
+
+.cm-editor .cm-scroller::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+.cm-editor .cm-scroller::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.cm-editor .cm-scroller::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: 4px;
+}
+
+.cm-editor .cm-scroller::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.25);
+}
+
+.cm-editor.cm-focused {
+    outline: none;
+}

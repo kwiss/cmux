@@ -298,7 +298,9 @@ struct BrowserPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            addressBar
+            if !panel.isEditorMode {
+                addressBar
+            }
             webView
         }
         .overlay {

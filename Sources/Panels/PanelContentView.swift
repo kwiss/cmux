@@ -41,6 +41,19 @@ struct PanelContentView: View {
                     onRequestPanelFocus: onRequestPanelFocus
                 )
             }
+        case .fileExplorer:
+            // File explorer panels are rendered in the right sidebar, not in Bonsplit panes.
+            EmptyView()
+        case .editor:
+            if let browserPanel = panel as? BrowserPanel {
+                BrowserPanelView(
+                    panel: browserPanel,
+                    isFocused: isFocused,
+                    isVisibleInUI: isVisibleInUI,
+                    portalPriority: portalPriority,
+                    onRequestPanelFocus: onRequestPanelFocus
+                )
+            }
         }
     }
 }

@@ -213,7 +213,26 @@ final class WindowTerminalHostView: NSView {
 
         let regionMinX = dividerX - SidebarResizeInteraction.hitWidthPerSide
         let regionMaxX = dividerX + SidebarResizeInteraction.hitWidthPerSide
-        return point.x >= regionMinX && point.x <= regionMaxX
+        if point.x >= regionMinX && point.x <= regionMaxX {
+            return true
+        }
+
+        // Also check the right sidebar divider: the trailing edge of the
+        // rightmost terminal view indicates a right sidebar is present.
+        let hostWidth = bounds.width
+        guard hostWidth > 1 else { return false }
+        let trailingCandidates = visibleHostedViews
+            .map(\.frame.maxX)
+            .filter { $0 < hostWidth - Self.sidebarLeadingEdgeEpsilon }
+        if let rightMostEdge = trailingCandidates.max() {
+            let rightRegionMinX = rightMostEdge - SidebarResizeInteraction.hitWidthPerSide
+            let rightRegionMaxX = rightMostEdge + SidebarResizeInteraction.hitWidthPerSide
+            if point.x >= rightRegionMinX && point.x <= rightRegionMaxX {
+                return true
+            }
+        }
+
+        return false
     }
 
     private func updateDividerCursor(at point: NSPoint) {
@@ -370,7 +389,7 @@ final class WindowTerminalHostView: NSView {
 
     private func debugPasteboardTypes(_ types: [NSPasteboard.PasteboardType]?) -> String {
         guard let types, !types.isEmpty else { return "-" }
-        return types.map(\.rawValue).joined(separator: ",")
+        return types.map(\.rawValue).sorted().joined(separator: ",")
     }
 
     private func debugEventName(_ eventType: NSEvent.EventType?) -> String {
@@ -551,6 +570,7 @@ final class WindowTerminalPortal: NSObject {
     private weak var installedContainerView: NSView?
     private weak var installedReferenceView: NSView?
     private var installConstraints: [NSLayoutConstraint] = []
+    private var installScheduled = false
     private var hasDeferredFullSyncScheduled = false
     private var hasExternalGeometrySyncScheduled = false
     private var geometryObservers: [NSObjectProtocol] = []
@@ -580,7 +600,7 @@ final class WindowTerminalPortal: NSObject {
         dividerOverlayView.translatesAutoresizingMaskIntoConstraints = true
         dividerOverlayView.autoresizingMask = [.width, .height]
         installGeometryObservers(for: window)
-        _ = ensureInstalled()
+        scheduleInstallIfNeeded()
     }
 
     private func installGeometryObservers(for window: NSWindow) {
@@ -727,6 +747,46 @@ final class WindowTerminalPortal: NSObject {
         guard let (container, reference) = installedTargetIfStillValid(for: window) ?? installationTarget(for: window)
         else { return false }
 
+        let needsInstall = hostView.superview !== container ||
+            installedContainerView !== container ||
+            installedReferenceView !== reference
+        let needsRaise = !needsInstall && !Self.isView(hostView, above: reference, in: container)
+        let needsOverlayRaise: Bool = {
+            guard let overlay = objc_getAssociatedObject(window, &fileDropOverlayKey) as? NSView,
+                  overlay.superview === container else {
+                return false
+            }
+            return !Self.isView(overlay, above: hostView, in: container)
+        }()
+
+        if needsInstall || needsRaise || needsOverlayRaise {
+            scheduleInstallIfNeeded()
+            return false
+        }
+
+        synchronizeLayoutHierarchy()
+        _ = synchronizeHostFrameToReference()
+        ensureDividerOverlayOnTop()
+
+        return true
+    }
+
+    private func scheduleInstallIfNeeded() {
+        guard !installScheduled else { return }
+        installScheduled = true
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.installScheduled = false
+            self.installNowIfNeeded()
+        }
+    }
+
+    private func installNowIfNeeded() {
+        guard let window else { return }
+        guard let (container, reference) = installedTargetIfStillValid(for: window) ?? installationTarget(for: window)
+        else { return }
+
         if hostView.superview !== container ||
             installedContainerView !== container ||
             installedReferenceView !== reference {
@@ -759,8 +819,7 @@ final class WindowTerminalPortal: NSObject {
         synchronizeLayoutHierarchy()
         _ = synchronizeHostFrameToReference()
         ensureDividerOverlayOnTop()
-
-        return true
+        scheduleDeferredFullSynchronizeAll()
     }
 
     private func installedTargetIfStillValid(for window: NSWindow) -> (container: NSView, reference: NSView)? {

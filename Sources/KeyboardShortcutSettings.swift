@@ -38,6 +38,7 @@ enum KeyboardShortcutSettings {
         case openBrowser
         case toggleBrowserDeveloperTools
         case showBrowserJavaScriptConsole
+        case toggleFileExplorer
 
         var id: String { rawValue }
 
@@ -70,6 +71,7 @@ enum KeyboardShortcutSettings {
             case .openBrowser: return "Open Browser"
             case .toggleBrowserDeveloperTools: return "Toggle Browser Developer Tools"
             case .showBrowserJavaScriptConsole: return "Show Browser JavaScript Console"
+            case .toggleFileExplorer: return "Toggle File Explorer"
             }
         }
 
@@ -102,6 +104,7 @@ enum KeyboardShortcutSettings {
             case .openBrowser: return "shortcut.openBrowser"
             case .toggleBrowserDeveloperTools: return "shortcut.toggleBrowserDeveloperTools"
             case .showBrowserJavaScriptConsole: return "shortcut.showBrowserJavaScriptConsole"
+            case .toggleFileExplorer: return "shortcut.toggleFileExplorer"
             }
         }
 
@@ -163,6 +166,8 @@ enum KeyboardShortcutSettings {
             case .showBrowserJavaScriptConsole:
                 // Safari default: Show JavaScript Console.
                 return StoredShortcut(key: "c", command: true, shift: false, option: true, control: false)
+            case .toggleFileExplorer:
+                return StoredShortcut(key: "e", command: true, shift: true, option: false, control: false)
             }
         }
 

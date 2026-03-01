@@ -669,7 +669,8 @@ final class FileDropOverlayView: NSView {
                 || raw.contains("public.data")
         }
         let selected = interestingTypes.isEmpty ? Array(types.prefix(3)) : interestingTypes
-        let rendered = selected.map(\.rawValue).joined(separator: ",")
+        let renderedTypes = selected.map(\.rawValue).sorted()
+        let rendered = renderedTypes.joined(separator: ",")
         if selected.count < types.count {
             return "\(rendered),+\(types.count - selected.count)"
         }
@@ -726,7 +727,6 @@ final class FileDropOverlayView: NSView {
         dlog(
             "overlay.fileDrop.hitTest capture=\(shouldCapture ? 1 : 0) " +
             "event=\(debugEventName(eventType)) " +
-            "topHit=\(debugTopHitViewForCurrentEvent()) " +
             "types=\(debugPasteboardTypes(pasteboardTypes))"
         )
     }
@@ -810,6 +810,7 @@ private final class WindowCommandPaletteOverlayController: NSObject {
     private var focusLockTimer: DispatchSourceTimer?
     private var scheduledFocusWorkItem: DispatchWorkItem?
     private var isPaletteVisible = false
+    private var installScheduled = false
     private var windowDidBecomeKeyObserver: NSObjectProtocol?
     private var windowDidResignKeyObserver: NSObjectProtocol?
 
@@ -833,15 +834,34 @@ private final class WindowCommandPaletteOverlayController: NSObject {
             hostingView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
             hostingView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
         ])
-        _ = ensureInstalled()
+        ensureInstalled()
         installWindowKeyObservers()
     }
 
-    @discardableResult
-    private func ensureInstalled() -> Bool {
+    private func ensureInstalled() {
         guard let window,
               let contentView = window.contentView,
-              let themeFrame = contentView.superview else { return false }
+              let themeFrame = contentView.superview else { return }
+
+        guard containerView.superview !== themeFrame else {
+            installedThemeFrame = themeFrame
+            return
+        }
+
+        guard !installScheduled else { return }
+        installScheduled = true
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.installScheduled = false
+            self.performInstallIfNeeded()
+        }
+    }
+
+    private func performInstallIfNeeded() {
+        guard let window,
+              let contentView = window.contentView,
+              let themeFrame = contentView.superview else { return }
 
         if containerView.superview !== themeFrame {
             NSLayoutConstraint.deactivate(installConstraints)
@@ -857,8 +877,6 @@ private final class WindowCommandPaletteOverlayController: NSObject {
             NSLayoutConstraint.activate(installConstraints)
             installedThemeFrame = themeFrame
         }
-
-        return true
     }
 
     private func promoteOverlayAboveSiblingsIfNeeded() {
@@ -1061,7 +1079,7 @@ private final class WindowCommandPaletteOverlayController: NSObject {
     }
 
     func update(rootView: AnyView, isVisible: Bool) {
-        guard ensureInstalled() else { return }
+        ensureInstalled()
         let shouldPromote = CommandPaletteOverlayPromotionPolicy.shouldPromote(
             previouslyVisible: isPaletteVisible,
             isVisible: isVisible
@@ -1174,28 +1192,42 @@ enum WorkspaceMountPolicy {
 
 /// Installs a FileDropOverlayView on the window's theme frame for Finder file drag support.
 func installFileDropOverlay(on window: NSWindow, tabManager: TabManager) {
-    guard objc_getAssociatedObject(window, &fileDropOverlayKey) == nil,
-          let contentView = window.contentView,
-          let themeFrame = contentView.superview else { return }
-
-    let overlay = FileDropOverlayView(frame: contentView.frame)
-    overlay.translatesAutoresizingMaskIntoConstraints = false
-    overlay.onDrop = { [weak tabManager] urls in
+    let dropHandler: ([URL]) -> Bool = { [weak tabManager] urls in
         MainActor.assumeIsolated {
             guard let tabManager, let terminal = tabManager.selectedWorkspace?.focusedTerminalPanel else { return false }
             return terminal.hostedView.handleDroppedURLs(urls)
         }
     }
 
-    themeFrame.addSubview(overlay, positioned: .above, relativeTo: contentView)
-    NSLayoutConstraint.activate([
-        overlay.topAnchor.constraint(equalTo: contentView.topAnchor),
-        overlay.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        overlay.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-        overlay.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
-    ])
+    let overlay: FileDropOverlayView
+    if let existingOverlay = objc_getAssociatedObject(window, &fileDropOverlayKey) as? FileDropOverlayView {
+        overlay = existingOverlay
+        overlay.onDrop = dropHandler
+    } else {
+        let newOverlay = FileDropOverlayView(frame: .zero)
+        newOverlay.translatesAutoresizingMaskIntoConstraints = false
+        newOverlay.onDrop = dropHandler
+        objc_setAssociatedObject(window, &fileDropOverlayKey, newOverlay, .OBJC_ASSOCIATION_RETAIN)
+        overlay = newOverlay
+    }
 
-    objc_setAssociatedObject(window, &fileDropOverlayKey, overlay, .OBJC_ASSOCIATION_RETAIN)
+    guard overlay.superview == nil else { return }
+
+    DispatchQueue.main.async { [weak window, weak overlay] in
+        guard let window,
+              let overlay,
+              overlay.superview == nil,
+              let contentView = window.contentView,
+              let themeFrame = contentView.superview else { return }
+
+        themeFrame.addSubview(overlay, positioned: .above, relativeTo: contentView)
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: contentView.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            overlay.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+        ])
+    }
 }
 
 struct ContentView: View {
@@ -1205,6 +1237,8 @@ struct ContentView: View {
     @EnvironmentObject var notificationStore: TerminalNotificationStore
     @EnvironmentObject var sidebarState: SidebarState
     @EnvironmentObject var sidebarSelectionState: SidebarSelectionState
+    @EnvironmentObject var rightSidebarState: RightSidebarState
+    @EnvironmentObject var ghosttyTheme: SidebarGhosttyTheme
     @State private var sidebarWidth: CGFloat = 200
     @State private var hoveredResizerHandles: Set<SidebarResizerHandle> = []
     @State private var isResizerDragging = false
@@ -1228,6 +1262,12 @@ struct ContentView: View {
     @State private var isResizerBandActive = false
     @State private var isSidebarResizerCursorActive = false
     @State private var sidebarResizerCursorStabilizer: DispatchSourceTimer?
+    // Right sidebar (file explorer + code editor)
+    @State private var rightSidebarWidth: CGFloat = CGFloat(SessionPersistencePolicy.defaultRightSidebarWidth)
+    @State private var isRightResizerDragging = false
+    @State private var rightSidebarDragStartWidth: CGFloat?
+    @State private var isRightResizerBandActive = false
+    @StateObject private var fileExplorerPanel = FileExplorerPanel()
     @State private var isCommandPalettePresented = false
     @State private var commandPaletteQuery: String = ""
     @State private var commandPaletteMode: CommandPaletteMode = .commands
@@ -1468,9 +1508,17 @@ struct ContentView: View {
     private static let commandPaletteCommandsPrefix = ">"
     private static let minimumSidebarWidth: CGFloat = 186
     private static let maximumSidebarWidthRatio: CGFloat = 1.0 / 3.0
+    private static let minimumRightSidebarWidth: CGFloat = CGFloat(SessionPersistencePolicy.minimumRightSidebarWidth)
+    private static let maximumRightSidebarWidthRatio: CGFloat = 1.0 / 3.0
 
     private enum SidebarResizerHandle: Hashable {
         case divider
+        case rightDivider
+    }
+
+    private enum SidebarSide {
+        case left
+        case right
     }
 
     private var sidebarResizerHitWidthPerSide: CGFloat {
@@ -1523,7 +1571,7 @@ struct ContentView: View {
     private func releaseSidebarResizerCursorIfNeeded(force: Bool = false) {
         let isLeftMouseButtonDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
         let shouldKeepCursor = !force
-            && (isResizerDragging || isResizerBandActive || !hoveredResizerHandles.isEmpty || isLeftMouseButtonDown)
+            && (isResizerDragging || isResizerBandActive || isRightResizerDragging || isRightResizerBandActive || !hoveredResizerHandles.isEmpty || isLeftMouseButtonDown)
         guard !shouldKeepCursor else { return }
         guard isSidebarResizerCursorActive else { return }
         isSidebarResizerCursorActive = false
@@ -1551,11 +1599,19 @@ struct ContentView: View {
         return point.x >= minX && point.x <= maxX
     }
 
+    private func rightDividerBandContains(pointInContent point: NSPoint, contentBounds: NSRect) -> Bool {
+        guard point.y >= contentBounds.minY, point.y <= contentBounds.maxY else { return false }
+        let dividerX = contentBounds.width - rightSidebarWidth
+        let minX = dividerX - sidebarResizerHitWidthPerSide
+        let maxX = dividerX + sidebarResizerHitWidthPerSide
+        return point.x >= minX && point.x <= maxX
+    }
+
     private func updateSidebarResizerBandState(using event: NSEvent? = nil) {
-        guard sidebarState.isVisible,
-              let window = observedWindow,
+        guard let window = observedWindow,
               let contentView = window.contentView else {
             isResizerBandActive = false
+            isRightResizerBandActive = false
             scheduleSidebarResizerCursorRelease(force: true)
             return
         }
@@ -1565,10 +1621,19 @@ struct ContentView: View {
         // event locations during cursor updates, which causes visible cursor flicker.
         let pointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
         let pointInContent = contentView.convert(pointInWindow, from: nil)
-        let isInDividerBand = dividerBandContains(pointInContent: pointInContent, contentBounds: contentView.bounds)
-        isResizerBandActive = isInDividerBand
 
-        if isInDividerBand || isResizerDragging {
+        let isInLeftDividerBand = sidebarState.isVisible
+            && dividerBandContains(pointInContent: pointInContent, contentBounds: contentView.bounds)
+        let isInRightDividerBand = rightSidebarState.isVisible
+            && rightDividerBandContains(pointInContent: pointInContent, contentBounds: contentView.bounds)
+
+        isResizerBandActive = isInLeftDividerBand
+        isRightResizerBandActive = isInRightDividerBand
+
+        let anyBandActive = isInLeftDividerBand || isInRightDividerBand
+        let anyDragging = isResizerDragging || isRightResizerDragging
+
+        if anyBandActive || anyDragging {
             activateSidebarResizerCursor()
             startSidebarResizerCursorStabilizer()
             // AppKit cursorUpdate handlers from overlapped portal/web views can run
@@ -1589,7 +1654,7 @@ struct ContentView: View {
         timer.schedule(deadline: .now(), repeating: .milliseconds(16), leeway: .milliseconds(2))
         timer.setEventHandler {
             updateSidebarResizerBandState()
-            if isResizerBandActive || isResizerDragging {
+            if isResizerBandActive || isResizerDragging || isRightResizerBandActive || isRightResizerDragging {
                 Self.fixedSidebarResizeCursor.set()
             } else {
                 stopSidebarResizerCursorStabilizer()
@@ -1629,7 +1694,7 @@ struct ContentView: View {
                     return false
                 }
             }()
-            if shouldOverrideCursorEvent, (isResizerBandActive || isResizerDragging) {
+            if shouldOverrideCursorEvent, (isResizerBandActive || isResizerDragging || isRightResizerBandActive || isRightResizerDragging) {
                 // Consume hover motion in divider band so overlapped views cannot
                 // continuously reassert their own cursor while we are resizing.
                 activateSidebarResizerCursor()
@@ -1647,6 +1712,7 @@ struct ContentView: View {
             sidebarResizerPointerMonitor = nil
         }
         isResizerBandActive = false
+        isRightResizerBandActive = false
         isSidebarResizerCursorActive = false
         stopSidebarResizerCursorStabilizer()
         scheduleSidebarResizerCursorRelease(force: true)
@@ -1656,7 +1722,8 @@ struct ContentView: View {
         _ handle: SidebarResizerHandle,
         width: CGFloat,
         availableWidth: CGFloat,
-        accessibilityIdentifier: String? = nil
+        accessibilityIdentifier: String? = nil,
+        side: SidebarSide = .left
     ) -> some View {
         Color.clear
             .frame(width: width)
@@ -1683,36 +1750,70 @@ struct ContentView: View {
             }
             .onDisappear {
                 hoveredResizerHandles.remove(handle)
-                isResizerDragging = false
-                sidebarDragStartWidth = nil
-                isResizerBandActive = false
+                switch side {
+                case .left:
+                    isResizerDragging = false
+                    sidebarDragStartWidth = nil
+                    isResizerBandActive = false
+                case .right:
+                    isRightResizerDragging = false
+                    rightSidebarDragStartWidth = nil
+                    isRightResizerBandActive = false
+                }
                 scheduleSidebarResizerCursorRelease(force: true)
             }
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .onChanged { value in
-                        if !isResizerDragging {
-                            isResizerDragging = true
-                            sidebarDragStartWidth = sidebarWidth
-                            #if DEBUG
-                            dlog("sidebar.resizeDragStart")
-                            #endif
-                        }
-
-                        activateSidebarResizerCursor()
-                        let startWidth = sidebarDragStartWidth ?? sidebarWidth
-                        let nextWidth = max(
-                            Self.minimumSidebarWidth,
-                            min(maxSidebarWidth(availableWidth: availableWidth), startWidth + value.translation.width)
-                        )
-                        withTransaction(Transaction(animation: nil)) {
-                            sidebarWidth = nextWidth
+                        switch side {
+                        case .left:
+                            if !isResizerDragging {
+                                isResizerDragging = true
+                                sidebarDragStartWidth = sidebarWidth
+                                #if DEBUG
+                                dlog("sidebar.resizeDragStart")
+                                #endif
+                            }
+                            activateSidebarResizerCursor()
+                            let startWidth = sidebarDragStartWidth ?? sidebarWidth
+                            let nextWidth = max(
+                                Self.minimumSidebarWidth,
+                                min(maxSidebarWidth(availableWidth: availableWidth), startWidth + value.translation.width)
+                            )
+                            withTransaction(Transaction(animation: nil)) {
+                                sidebarWidth = nextWidth
+                            }
+                        case .right:
+                            if !isRightResizerDragging {
+                                isRightResizerDragging = true
+                                rightSidebarDragStartWidth = rightSidebarWidth
+                                #if DEBUG
+                                dlog("rightSidebar.resizeDragStart")
+                                #endif
+                            }
+                            activateSidebarResizerCursor()
+                            let startWidth = rightSidebarDragStartWidth ?? rightSidebarWidth
+                            let nextWidth = max(
+                                Self.minimumRightSidebarWidth,
+                                min(maxRightSidebarWidth(availableWidth: availableWidth), startWidth - value.translation.width)
+                            )
+                            withTransaction(Transaction(animation: nil)) {
+                                rightSidebarWidth = nextWidth
+                            }
                         }
                     }
                     .onEnded { _ in
-                        if isResizerDragging {
-                            isResizerDragging = false
-                            sidebarDragStartWidth = nil
+                        switch side {
+                        case .left:
+                            if isResizerDragging {
+                                isResizerDragging = false
+                                sidebarDragStartWidth = nil
+                            }
+                        case .right:
+                            if isRightResizerDragging {
+                                isRightResizerDragging = false
+                                rightSidebarDragStartWidth = nil
+                            }
                         }
                         activateSidebarResizerCursor()
                         scheduleSidebarResizerCursorRelease()
@@ -1761,6 +1862,218 @@ struct ContentView: View {
             lastSidebarSelectionIndex: $lastSidebarSelectionIndex
         )
         .frame(width: sidebarWidth)
+    }
+
+    // MARK: - Right Sidebar (File Explorer)
+
+    private var rightSidebarView: some View {
+        FileExplorerPanelView(panel: fileExplorerPanel)
+        .frame(width: rightSidebarWidth)
+        .frame(maxHeight: .infinity)
+        .overlay(alignment: .leading) {
+            if ghosttyTheme.isActive {
+                let bg = ghosttyTheme.backgroundColor
+                let dividerColor = bg.isLightColor ? bg.darken(by: 0.08) : ghosttyTheme.foregroundColor.withAlphaComponent(0.15)
+                Rectangle()
+                    .fill(Color(nsColor: dividerColor))
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            } else {
+                Rectangle()
+                    .fill(Color(nsColor: .separatorColor))
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func maxRightSidebarWidth(availableWidth: CGFloat? = nil) -> CGFloat {
+        let resolvedAvailableWidth = availableWidth
+            ?? observedWindow?.contentView?.bounds.width
+            ?? observedWindow?.contentLayoutRect.width
+            ?? NSApp.keyWindow?.contentView?.bounds.width
+            ?? NSApp.keyWindow?.contentLayoutRect.width
+        if let resolvedAvailableWidth, resolvedAvailableWidth > 0 {
+            return max(Self.minimumRightSidebarWidth, resolvedAvailableWidth * Self.maximumRightSidebarWidthRatio)
+        }
+        guard let screen = observedWindow?.screen ?? NSScreen.main else {
+            return CGFloat(SessionPersistencePolicy.maximumRightSidebarWidth)
+        }
+        let fallbackScreenWidth = screen.visibleFrame.width
+        return max(Self.minimumRightSidebarWidth, fallbackScreenWidth * Self.maximumRightSidebarWidthRatio)
+    }
+
+    private func normalizedRightSidebarWidth(_ candidate: CGFloat) -> CGFloat {
+        let minWidth = Self.minimumRightSidebarWidth
+        let maxWidth = max(minWidth, maxRightSidebarWidth())
+        if !candidate.isFinite {
+            return CGFloat(SessionPersistencePolicy.defaultRightSidebarWidth)
+        }
+        return max(minWidth, min(maxWidth, candidate))
+    }
+
+    private var rightSidebarResizerOverlay: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+
+            sidebarResizerHandleOverlay(
+                .rightDivider,
+                width: sidebarResizerHitWidthPerSide * 2,
+                availableWidth: observedWindow?.contentView?.bounds.width ?? 1200,
+                accessibilityIdentifier: "RightSidebarResizer",
+                side: .right
+            )
+
+            Color.clear
+                .frame(width: max(0, rightSidebarWidth - sidebarResizerHitWidthPerSide))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func setupFileExplorerPanel() {
+        // Wire up file explorer: open files in the built-in code editor tab
+        let tabManagerRef = tabManager
+        let ghosttyThemeRef = ghosttyTheme
+        fileExplorerPanel.onOpenFile = { [weak tabManagerRef, weak ghosttyThemeRef] path in
+            #if DEBUG
+            dlog("codeEditor.onOpenFile.enter path=\(path)")
+            #endif
+            guard let tabManager = tabManagerRef else { return }
+            // Quick binary check: try reading a small chunk
+            guard let handle = FileHandle(forReadingAtPath: path) else {
+                #if DEBUG
+                dlog("codeEditor.onOpenFile.noHandle")
+                #endif
+                return
+            }
+            let probe = handle.readData(ofLength: 8192)
+            handle.closeFile()
+            if probe.contains(0x00) {
+                #if DEBUG
+                dlog("codeEditor.onOpenFile.binary fallback to $EDITOR")
+                #endif
+                // Fall back to $EDITOR in terminal for binary files
+                guard let selectedTab = tabManager.tabs.first(where: { $0.id == tabManager.selectedTabId }) else { return }
+                guard let focusedPanelId = selectedTab.focusedPanelId,
+                      let terminal = selectedTab.terminalPanel(for: focusedPanelId) else { return }
+                let editor = ProcessInfo.processInfo.environment["EDITOR"] ?? "vim"
+                let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
+                terminal.sendText("\(editor) '\(escaped)'\n")
+                return
+            }
+            #if DEBUG
+            dlog("codeEditor.onOpenFile.openAsTab")
+            #endif
+            // Open as a new Bonsplit tab in the focused pane
+            guard let selectedTab = tabManager.tabs.first(where: { $0.id == tabManager.selectedTabId }) else { return }
+            let editorPanel = selectedTab.newEditorSurfaceInFocusedPane(path: path)
+            if let editorPanel, let theme = ghosttyThemeRef {
+                // Apply theme to the new editor panel
+                ContentView.applyEditorTheme(editorPanel, theme: theme)
+            }
+            #if DEBUG
+            dlog("codeEditor.onOpenFile.done panel=\(editorPanel?.id.uuidString ?? "nil")")
+            #endif
+        }
+        fileExplorerPanel.onOpenInTerminal = { [weak tabManagerRef] path in
+            guard let tabManager = tabManagerRef else { return }
+            guard let selectedTab = tabManager.tabs.first(where: { $0.id == tabManager.selectedTabId }) else { return }
+            guard let focusedPanelId = selectedTab.focusedPanelId,
+                  let terminal = selectedTab.terminalPanel(for: focusedPanelId) else { return }
+            let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
+            terminal.sendText("cd '\(escaped)'\n")
+        }
+
+        // Set initial root directory
+        if let dir = focusedDirectory, !dir.isEmpty {
+            fileExplorerPanel.setRootDirectory(dir)
+        }
+        // Apply initial theme
+        applyGhosttyThemeToFileExplorer()
+    }
+
+    private func applyGhosttyThemeToFileExplorer() {
+        #if DEBUG
+        dlog("fileExplorer.applyTheme isActive=\(ghosttyTheme.isActive) bg=\(ghosttyTheme.backgroundColor.hexString())")
+        #endif
+        guard ghosttyTheme.isActive else { return }
+        let bg = ghosttyTheme.sidebarBackgroundColor
+        let fg = ghosttyTheme.foregroundColor
+        let accent = ghosttyTheme.accentColor
+        let dim = ghosttyTheme.secondaryTextColor
+        let contextBg = bg.isLightColor ? bg.darken(by: 0.03) : bg.darken(by: -0.04)
+        fileExplorerPanel.setTheme(colors: [
+            "bg": bg.hexString(),
+            "fg": fg.hexString(),
+            "fgDim": dim.hexString(),
+            "accent": accent.hexString(),
+            "hoverBg": Self.cssRGBA(fg, alpha: 0.05),
+            "selectedBg": Self.cssRGBA(fg, alpha: 0.1),
+            "border": Self.cssRGBA(fg, alpha: 0.08),
+            "contextBg": contextBg.hexString(),
+            "contextHover": Self.cssRGBA(accent, alpha: 0.3),
+        ])
+    }
+
+    /// Apply Ghostty theme to all editor panels across all workspaces.
+    private func applyGhosttyThemeToAllEditors() {
+        for tab in tabManager.tabs {
+            for (_, panel) in tab.panels {
+                if let editorPanel = panel as? BrowserPanel, editorPanel.isEditorMode {
+                    applyGhosttyThemeToEditorPanel(editorPanel)
+                }
+            }
+        }
+    }
+
+    /// Apply current Ghostty theme to a single editor panel.
+    private func applyGhosttyThemeToEditorPanel(_ editorPanel: BrowserPanel) {
+        Self.applyEditorTheme(editorPanel, theme: ghosttyTheme)
+    }
+
+    /// Static helper to apply Ghostty theme to an editor panel with explicit theme reference.
+    static func applyEditorTheme(_ editorPanel: BrowserPanel, theme: SidebarGhosttyTheme) {
+        guard theme.isActive else { return }
+        let config = GhosttyConfig.load()
+        let bg = theme.backgroundColor
+        let fg = theme.foregroundColor
+        let accent = theme.accentColor
+        let dim = theme.secondaryTextColor
+
+        var colors: [String: String] = [
+            "bg": bg.hexString(),
+            "fg": fg.hexString(),
+            "fg-dim": dim.hexString(),
+            "accent": accent.hexString(),
+            "selection-bg": Self.cssRGBA(fg, alpha: 0.15),
+            "cursor-color": config.cursorColor.hexString(),
+            "line-number": dim.hexString(),
+            "active-line": Self.cssRGBA(fg, alpha: 0.04),
+            "toolbar-bg": Self.cssRGBA(fg, alpha: 0.03),
+            "toolbar-border": Self.cssRGBA(fg, alpha: 0.08),
+        ]
+        // Add palette colors 0-15
+        let defaultPalette: [NSColor] = [
+            NSColor(hex: "#000000")!, NSColor(hex: "#cc0000")!, NSColor(hex: "#4e9a06")!, NSColor(hex: "#c4a000")!,
+            NSColor(hex: "#3465a4")!, NSColor(hex: "#75507b")!, NSColor(hex: "#06989a")!, NSColor(hex: "#d3d7cf")!,
+            NSColor(hex: "#555753")!, NSColor(hex: "#ef2929")!, NSColor(hex: "#8ae234")!, NSColor(hex: "#fce94f")!,
+            NSColor(hex: "#739fcf")!, NSColor(hex: "#ad7fa8")!, NSColor(hex: "#34e2e2")!, NSColor(hex: "#eeeeec")!,
+        ]
+        for i in 0..<16 {
+            let color = config.palette[i] ?? defaultPalette[i]
+            colors["p\(i)"] = color.hexString()
+        }
+        editorPanel.setEditorTheme(colors: colors)
+    }
+
+    private static func cssRGBA(_ color: NSColor, alpha: CGFloat) -> String {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "rgba(%d,%d,%d,%.2f)",
+                      Int(r * 255), Int(g * 255), Int(b * 255), alpha)
     }
 
     /// Space at top of content area for the titlebar. This must be at least the actual titlebar
@@ -1893,6 +2206,24 @@ struct ContentView: View {
 
                 Spacer()
 
+                // Right sidebar toggle (file explorer)
+                Button(action: {
+                    #if DEBUG
+                    dlog("titlebar.toggleFileExplorer")
+                    #endif
+                    rightSidebarState.toggle()
+                }) {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Color(nsColor: .secondaryLabelColor))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("titlebarControl.toggleFileExplorer")
+                .accessibilityLabel("Toggle File Explorer")
+                .help(KeyboardShortcutSettings.Action.toggleFileExplorer.tooltip("Show or hide the file explorer"))
+
             }
             .frame(height: 28)
             .padding(.top, 2)
@@ -1995,8 +2326,13 @@ struct ContentView: View {
             // This allows withinWindow blur to see the terminal content
             layout = AnyView(
                 ZStack(alignment: .leading) {
-                    terminalContentWithSidebarDropOverlay
-                        .padding(.leading, sidebarState.isVisible ? sidebarWidth : 0)
+                    HStack(spacing: 0) {
+                        terminalContentWithSidebarDropOverlay
+                            .padding(.leading, sidebarState.isVisible ? sidebarWidth : 0)
+                        if rightSidebarState.isVisible {
+                            rightSidebarView
+                        }
+                    }
                     if sidebarState.isVisible {
                         sidebarView
                     }
@@ -2010,6 +2346,9 @@ struct ContentView: View {
                         sidebarView
                     }
                     terminalContentWithSidebarDropOverlay
+                    if rightSidebarState.isVisible {
+                        rightSidebarView
+                    }
                 }
             )
         }
@@ -2019,6 +2358,12 @@ struct ContentView: View {
                 .overlay(alignment: .leading) {
                     if sidebarState.isVisible {
                         sidebarResizerOverlay
+                            .zIndex(1000)
+                    }
+                }
+                .overlay(alignment: .leading) {
+                    if rightSidebarState.isVisible {
+                        rightSidebarResizerOverlay
                             .zIndex(1000)
                     }
                 }
@@ -2052,6 +2397,13 @@ struct ContentView: View {
             if abs(sidebarState.persistedWidth - restoredWidth) > 0.5 {
                 sidebarState.persistedWidth = restoredWidth
             }
+            // Restore right sidebar width
+            let restoredRightWidth = normalizedRightSidebarWidth(rightSidebarState.persistedWidth)
+            if abs(rightSidebarWidth - restoredRightWidth) > 0.5 {
+                rightSidebarWidth = restoredRightWidth
+            }
+            // Set up file explorer panel callbacks and initial directory
+            setupFileExplorerPanel()
             if selectedTabIds.isEmpty, let selectedId = tabManager.selectedTabId {
                 selectedTabIds = [selectedId]
                 lastSidebarSelectionIndex = tabManager.tabs.firstIndex { $0.id == selectedId }
@@ -2389,10 +2741,60 @@ struct ContentView: View {
             }
         })
 
+        // Right sidebar width persistence
+        view = AnyView(view.onChange(of: rightSidebarWidth) { _ in
+            let sanitized = normalizedRightSidebarWidth(rightSidebarWidth)
+            if abs(rightSidebarWidth - sanitized) > 0.5 {
+                rightSidebarWidth = sanitized
+                return
+            }
+            if abs(rightSidebarState.persistedWidth - sanitized) > 0.5 {
+                rightSidebarState.persistedWidth = sanitized
+            }
+        })
+
+        view = AnyView(view.onChange(of: rightSidebarState.persistedWidth) { newValue in
+            let sanitized = normalizedRightSidebarWidth(newValue)
+            if abs(newValue - sanitized) > 0.5 {
+                rightSidebarState.persistedWidth = sanitized
+                return
+            }
+            guard !isRightResizerDragging else { return }
+            if abs(rightSidebarWidth - sanitized) > 0.5 {
+                rightSidebarWidth = sanitized
+            }
+        })
+
+        // Update file explorer root when selected workspace directory changes
+        view = AnyView(view.onChange(of: focusedDirectory) { newDir in
+            if let dir = newDir, !dir.isEmpty {
+                fileExplorerPanel.setRootDirectory(dir)
+            }
+        })
+
+        // Sync Ghostty theme colors to file explorer and editor WKWebViews
+        view = AnyView(view.onChange(of: ghosttyTheme.isActive) { _ in
+            applyGhosttyThemeToFileExplorer()
+            applyGhosttyThemeToAllEditors()
+        })
+        view = AnyView(view.onChange(of: ghosttyTheme.backgroundColor) { _ in
+            applyGhosttyThemeToFileExplorer()
+            applyGhosttyThemeToAllEditors()
+        })
+        view = AnyView(view.onChange(of: ghosttyTheme.foregroundColor) { _ in
+            applyGhosttyThemeToFileExplorer()
+            applyGhosttyThemeToAllEditors()
+        })
+        view = AnyView(view.onChange(of: ghosttyTheme.accentColor) { _ in
+            applyGhosttyThemeToFileExplorer()
+            applyGhosttyThemeToAllEditors()
+        })
+
         view = AnyView(view.ignoresSafeArea())
 
         view = AnyView(view.onDisappear {
             removeSidebarResizerPointerMonitor()
+            fileExplorerPanel.close()
         })
 
         view = AnyView(view.background(WindowAccessor { [sidebarBlendMode, bgGlassEnabled, bgGlassTintHex, bgGlassTintOpacity] window in
@@ -3332,6 +3734,8 @@ struct ContentView: View {
             return .closeWindow
         case "palette.toggleSidebar":
             return .toggleSidebar
+        case "palette.toggleFileExplorer":
+            return .toggleFileExplorer
         case "palette.showNotifications":
             return .showNotifications
         case "palette.jumpUnread":
@@ -3591,6 +3995,14 @@ struct ContentView: View {
                 title: constant("Toggle Sidebar"),
                 subtitle: constant("Layout"),
                 keywords: ["toggle", "sidebar", "layout"]
+            )
+        )
+        contributions.append(
+            CommandPaletteCommandContribution(
+                commandId: "palette.toggleFileExplorer",
+                title: constant("Toggle File Explorer"),
+                subtitle: constant("Layout"),
+                keywords: ["toggle", "file", "explorer", "files", "tree", "sidebar", "right"]
             )
         )
         contributions.append(
@@ -4090,6 +4502,9 @@ struct ContentView: View {
         }
         registry.register(commandId: "palette.toggleSidebar") {
             sidebarState.toggle()
+        }
+        registry.register(commandId: "palette.toggleFileExplorer") {
+            rightSidebarState.toggle()
         }
         registry.register(commandId: "palette.triggerFlash") {
             tabManager.triggerFocusFlash()
@@ -5517,6 +5932,7 @@ private struct SidebarResizerAccessibilityModifier: ViewModifier {
 struct VerticalTabsSidebar: View {
     @ObservedObject var updateViewModel: UpdateViewModel
     @EnvironmentObject var tabManager: TabManager
+    @EnvironmentObject var ghosttyTheme: SidebarGhosttyTheme
     @Binding var selection: SidebarSelection
     @Binding var selectedTabIds: Set<UUID>
     @Binding var lastSidebarSelectionIndex: Int?
@@ -5602,6 +6018,16 @@ struct VerticalTabsSidebar: View {
         .accessibilityIdentifier("Sidebar")
         .ignoresSafeArea()
         .background(SidebarBackdrop().ignoresSafeArea())
+        .overlay(alignment: .trailing) {
+            if ghosttyTheme.isActive {
+                let bg = ghosttyTheme.backgroundColor
+                let dividerColor = bg.isLightColor ? bg.darken(by: 0.08) : ghosttyTheme.foregroundColor.withAlphaComponent(0.15)
+                Rectangle()
+                    .fill(Color(nsColor: dividerColor))
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+            }
+        }
         .background(
             WindowAccessor { window in
                 commandKeyMonitor.setHostWindow(window)
@@ -6115,23 +6541,30 @@ private struct SidebarDevFooter: View {
 #endif
 
 private struct SidebarTopScrim: View {
+    @EnvironmentObject var ghosttyTheme: SidebarGhosttyTheme
     let height: CGFloat
 
     var body: some View {
-        SidebarTopBlurEffect()
-            .frame(height: height)
-            .mask(
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.95),
-                        Color.black.opacity(0.75),
-                        Color.black.opacity(0.35),
-                        Color.clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+        Group {
+            if ghosttyTheme.isActive {
+                Color(nsColor: ghosttyTheme.sidebarBackgroundColor)
+            } else {
+                SidebarTopBlurEffect()
+            }
+        }
+        .frame(height: height)
+        .mask(
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.95),
+                    Color.black.opacity(0.75),
+                    Color.black.opacity(0.35),
+                    Color.clear
+                ],
+                startPoint: .top,
+                endPoint: .bottom
             )
+        )
     }
 }
 
@@ -6312,6 +6745,7 @@ enum SidebarWorkspaceShortcutHintMetrics {
 private struct TabItemView: View {
     @EnvironmentObject var tabManager: TabManager
     @EnvironmentObject var notificationStore: TerminalNotificationStore
+    @EnvironmentObject var ghosttyTheme: SidebarGhosttyTheme
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var tab: Tab
     let index: Int
@@ -6390,27 +6824,50 @@ private struct TabItemView: View {
     }
 
     private var activePrimaryTextColor: Color {
-        usesInvertedActiveForeground
+        if ghosttyTheme.isActive {
+            return usesInvertedActiveForeground
+                ? Color(nsColor: ghosttyTheme.activeTabForeground)
+                : Color(nsColor: ghosttyTheme.foregroundColor)
+        }
+        return usesInvertedActiveForeground
             ? Color(nsColor: sidebarSelectedWorkspaceForegroundNSColor(opacity: 1.0))
             : .primary
     }
 
     private func activeSecondaryColor(_ opacity: Double = 0.75) -> Color {
-        usesInvertedActiveForeground
+        if ghosttyTheme.isActive {
+            return usesInvertedActiveForeground
+                ? Color(nsColor: ghosttyTheme.activeTabForeground.withAlphaComponent(CGFloat(opacity)))
+                : Color(nsColor: ghosttyTheme.secondaryTextColor)
+        }
+        return usesInvertedActiveForeground
             ? Color(nsColor: sidebarSelectedWorkspaceForegroundNSColor(opacity: CGFloat(opacity)))
             : .secondary
     }
 
     private var activeUnreadBadgeFillColor: Color {
-        usesInvertedActiveForeground ? Color.white.opacity(0.25) : cmuxAccentColor()
+        if ghosttyTheme.isActive {
+            return usesInvertedActiveForeground ? Color.white.opacity(0.25) : Color(nsColor: ghosttyTheme.accentColor)
+        }
+        return usesInvertedActiveForeground ? Color.white.opacity(0.25) : cmuxAccentColor()
     }
 
     private var activeProgressTrackColor: Color {
-        usesInvertedActiveForeground ? Color.white.opacity(0.15) : Color.secondary.opacity(0.2)
+        if ghosttyTheme.isActive {
+            return usesInvertedActiveForeground
+                ? Color(nsColor: ghosttyTheme.activeTabForeground.withAlphaComponent(0.15))
+                : Color(nsColor: ghosttyTheme.foregroundColor.withAlphaComponent(0.2))
+        }
+        return usesInvertedActiveForeground ? Color.white.opacity(0.15) : Color.secondary.opacity(0.2)
     }
 
     private var activeProgressFillColor: Color {
-        usesInvertedActiveForeground ? Color.white.opacity(0.8) : cmuxAccentColor()
+        if ghosttyTheme.isActive {
+            return usesInvertedActiveForeground
+                ? Color(nsColor: ghosttyTheme.activeTabForeground.withAlphaComponent(0.8))
+                : Color(nsColor: ghosttyTheme.accentColor)
+        }
+        return usesInvertedActiveForeground ? Color.white.opacity(0.8) : cmuxAccentColor()
     }
 
     private var shortcutHintEmphasis: Double {
@@ -6922,6 +7379,22 @@ private struct TabItemView: View {
     }
 
     private var backgroundColor: Color {
+        if ghosttyTheme.isActive {
+            switch activeTabIndicatorStyle {
+            case .leftRail:
+                if isActive        { return Color(nsColor: ghosttyTheme.accentColor) }
+                if isMultiSelected { return Color(nsColor: ghosttyTheme.accentColor).opacity(0.25) }
+                return Color.clear
+            case .solidFill:
+                if isActive { return Color(nsColor: ghosttyTheme.accentColor) }
+                if let custom = resolvedCustomTabColor {
+                    if isMultiSelected { return custom.opacity(0.35) }
+                    return custom.opacity(0.7)
+                }
+                if isMultiSelected { return Color(nsColor: ghosttyTheme.accentColor).opacity(0.25) }
+                return Color.clear
+            }
+        }
         switch activeTabIndicatorStyle {
         case .leftRail:
             if isActive        { return Color(nsColor: sidebarSelectedWorkspaceBackgroundNSColor(for: colorScheme)) }
@@ -8705,6 +9178,7 @@ private struct TitlebarLeadingInsetReader: NSViewRepresentable {
 }
 
 private struct SidebarBackdrop: View {
+    @EnvironmentObject var ghosttyTheme: SidebarGhosttyTheme
     @AppStorage("sidebarTintOpacity") private var sidebarTintOpacity = 0.18
     @AppStorage("sidebarTintHex") private var sidebarTintHex = "#000000"
     @AppStorage("sidebarMaterial") private var sidebarMaterial = SidebarMaterialOption.sidebar.rawValue
@@ -8714,6 +9188,15 @@ private struct SidebarBackdrop: View {
     @AppStorage("sidebarBlurOpacity") private var sidebarBlurOpacity = 1.0
 
     var body: some View {
+        if ghosttyTheme.isActive {
+            Color(nsColor: ghosttyTheme.sidebarBackgroundColor)
+        } else {
+            sidebarMaterialContent
+        }
+    }
+
+    @ViewBuilder
+    private var sidebarMaterialContent: some View {
         let materialOption = SidebarMaterialOption(rawValue: sidebarMaterial)
         let blendingMode = SidebarBlendModeOption(rawValue: sidebarBlendMode)?.mode ?? .behindWindow
         let state = SidebarStateOption(rawValue: sidebarState)?.state ?? .active
@@ -8722,7 +9205,7 @@ private struct SidebarBackdrop: View {
         let useLiquidGlass = materialOption?.usesLiquidGlass ?? false
         let useWindowLevelGlass = useLiquidGlass && blendingMode == .behindWindow
 
-        return ZStack {
+        ZStack {
             if let material = materialOption?.material {
                 // When using liquidGlass + behindWindow, window handles glass + tint
                 // Sidebar is fully transparent

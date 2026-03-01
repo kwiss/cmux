@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Code Editor</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div id="toolbar">
+        <button id="back-btn" title="Close editor tab">&#x2715;</button>
+        <span id="file-name"></span>
+        <span id="modified-indicator" class="hidden">&#x25CF;</span>
+        <button id="save-btn" title="Save (&#x2318;S)" class="hidden">Save</button>
+    </div>
+    <div id="editor-container"></div>
+    <script type="module" src="editor.js"></script>
+</body>
+</html>
